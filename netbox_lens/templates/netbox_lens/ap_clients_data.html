@@ -1,0 +1,52 @@
+{% load i18n %}
+{% load lens_filters %}
+<div class="card-header d-flex align-items-center gap-2">
+  <h5 class="mb-0">{% trans "Clients" %}</h5>
+  {% if lens_clients %}<span class="badge text-bg-secondary">{{ lens_clients|length }}</span>{% endif %}
+  <span class="text-muted small ms-auto">{% trans "WLAN clients on" %} {% if lens_wlc %}<a href="{{ lens_wlc.get_absolute_url }}">{{ lens_wlc.name }}</a>{% else %}{% trans "the WLC" %}{% endif %}, {% trans "last macsuck" %} {% if lens_last_macsuck %}<span title="{{ lens_last_macsuck|lens_absolute }}">{{ lens_last_macsuck|lens_relative }}</span>{% else %}—{% endif %}</span>
+</div>
+{% if lens_clients is None %}
+<div class="card-body text-muted">{% trans "Can’t ask the WLC: no controller, no radio MAC on the AP’s Dot11Radio interfaces, or no backend." %}</div>
+{% elif not lens_clients %}
+<div class="card-body text-muted">{% trans "Netdisco keeps no clients for this AP." %}</div>
+{% else %}
+<div data-lens-inactive-scope>
+{% include 'netbox_lens/inactive_toggle.html' with toggle_id="ap" toggle_class="mx-3 mt-2" %}
+<div class="table-responsive">
+  <table class="table table-hover table-headings mb-0 lens-sortable">
+    <thead>
+      <tr>
+        <th data-sort-type="text">{% trans "MAC" %}</th>
+        <th data-sort-type="num" title="{% trans 'Radio slot on the AP' %}">{% trans "Radio" %}</th>
+        <th data-sort-type="text">{% trans "Client IP" %}</th>
+        <th data-sort-type="text">{% trans "Client Name" %}</th>
+        <th data-sort-type="num">{% trans "VLAN" %}</th>
+        <th data-sort-type="text">{% trans "First Seen" %}</th>
+        <th data-sort-type="text" data-sort-default="desc">{% trans "Last Seen" %}</th>
+        <th style="min-width:110px">
+          <i class="mdi mdi-chart-timeline-variant text-muted" aria-hidden="true"
+             title="{% trans 'First to last seen, on a shared axis from the oldest entry in this list (left) to now (right).' %}"></i>
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+{% lens_age_axis lens_clients as age_axis %}
+      {% for row in lens_clients %}
+      <tr class="lens-row{% if not row.active %} lens-inactive{% endif %}">
+        <td><a href="{% url 'plugins:netbox_lens:search' %}?q={{ row.mac|urlencode }}" title="{% trans 'Endpoint Lookup' %}"><code>{{ row.mac }}</code></a></td>
+        <td>{{ row.radio }}</td>
+        <td data-sort="{{ row.client_ip|default:'' }}">{% if row.client_ip %}<code class="lens-copy" data-value="{{ row.client_ip }}">{{ row.client_ip }}</code>{% else %}—{% endif %}</td>
+        <td>{% if row.client_name %}<code class="lens-copy" data-value="{{ row.client_name }}">{{ row.client_name }}</code>{% else %}—{% endif %}</td>
+        {% include 'netbox_lens/vlan_cell.html' %}
+        <td class="text-nowrap" data-sort="{{ row.time_first|default:'' }}"><span title="{{ row.time_first|lens_ago }}">{{ row.time_first|lens_datetime|default:"—" }}</span></td>
+        <td class="text-nowrap" data-sort="{{ row.time_last|default:'' }}"><span title="{{ row.time_last|lens_ago }}">{{ row.time_last|lens_datetime|default:"—" }}</span></td>
+        {% include 'netbox_lens/age_bar_cell.html' %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+</div>
+{% include 'netbox_lens/sortable_table.html' %}
+{% include 'netbox_lens/interface_lens_assets.html' %}
+{% endif %}

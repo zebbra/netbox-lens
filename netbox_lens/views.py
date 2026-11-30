@@ -34,7 +34,7 @@ from .discobox import rebuild_inventory, refresh_ip, set_paused, sync_all, stats
 from .down_ports import build_down_ports
 from .forms import BASIS_CHOICES, ArpHistoryForm, DownPortsForm, InterfaceSearchForm, MacHistoryForm, NacStatusForm, NodeSearchForm
 from .interface_search import apply_live_status, apply_vm_oper_status, build_interface_list
-from .template_content import apply_ap_radio_links, apply_port_nac, apply_transit_ports, device_ip_conflict, merge_ap_uplinks, device_neighbors_context, device_panel_context, device_panel_enabled, interface_nodes_context, interface_port_context
+from .template_content import ap_clients_context, ap_panel_context, apply_ap_radio_links, apply_port_nac, apply_transit_ports, device_ip_conflict, merge_ap_uplinks, device_neighbors_context, device_panel_context, device_panel_enabled, is_ap, interface_nodes_context, interface_port_context
 from .mac_history import build_mac_history
 from .nac_status import build_nac_status
 
@@ -1426,7 +1426,7 @@ class LensDownPortsView(PermissionRequiredMixin, View):
 
     def get(self, request):
         data = request.GET.copy()
-        data.setdefault("min_days", "30")
+        data.setdefault("min_days", "180")
         data.setdefault("admin", "any")
         data.setdefault("oper", "down")
         # all bases by default; none ticked means no filter, as in the report
@@ -1590,6 +1590,21 @@ if NbInterface:
 
 
 if NbDevice:
+    @register_model_view(NbDevice, name="lens_clients", path="lens-clients")
+    class DeviceApClientsView(ObjectView):
+        """AP tab shell: the WLAN clients load via htmx from LensApClientsDataView."""
+        queryset = NbDevice.objects.all()
+        additional_permissions = ["netbox_lens.use_lens"]
+        template_name = "netbox_lens/ap_clients.html"
+        tab = ViewTab(
+            label="Clients",
+            visible=is_ap,
+            permission="netbox_lens.use_lens",
+            weight=2080,
+        )
+
+
+if NbDevice:
     @register_model_view(NbDevice, name="lens_neighbors", path="lens-neighbors")
     class DeviceNeighborsView(ObjectView):
         """Tab shell only, same as DeviceMacArpView: the Netdisco /ports call
@@ -1669,6 +1684,24 @@ class LensDeviceJobsDataView(PermissionRequiredMixin, View):
         })
 
 
+class LensApPanelDataView(PermissionRequiredMixin, View):
+    """htmx partial for an AP's Netdisco card (WLC, uplink, client count)."""
+    permission_required = "netbox_lens.use_lens"
+
+    def get(self, request, pk):
+        device = get_object_or_404(NbDevice.objects.restrict(request.user, "view").select_related("role"), pk=pk)
+        return render(request, "netbox_lens/ap_panel_data.html", ap_panel_context(device))
+
+
+class LensApClientsDataView(PermissionRequiredMixin, View):
+    """htmx partial backing DeviceApClientsView."""
+    permission_required = "netbox_lens.use_lens"
+
+    def get(self, request, pk):
+        device = get_object_or_404(NbDevice.objects.restrict(request.user, "view").select_related("role"), pk=pk)
+        return render(request, "netbox_lens/ap_clients_data.html", ap_clients_context(device))
+
+
 class LensDeviceNeighborsDataView(PermissionRequiredMixin, View):
     """htmx partial backing DeviceNeighborsView."""
     permission_required = "netbox_lens.use_lens"
@@ -1691,13 +1724,12 @@ class LensDevicePanelDataView(PermissionRequiredMixin, View):
 
 
 class LensInterfaceNodesDataView(PermissionRequiredMixin, View):
-    """htmx partial for the interface page's LENS panel (active MACs on the port)."""
+    """htmx partial for the interface's MACs tab (active and gone MACs on the port)."""
     permission_required = "netbox_lens.use_lens"
 
     def get(self, request, pk):
         iface = get_object_or_404(NbInterface.objects.select_related("device__primary_ip4"), pk=pk)
-        return render(request, "netbox_lens/interface_nodes_data.html",
-                      interface_nodes_context(iface, history=request.GET.get("history") == "1"))
+        return render(request, "netbox_lens/interface_nodes_data.html", interface_nodes_context(iface))
 
 
 class LensInterfacePortDataView(PermissionRequiredMixin, View):

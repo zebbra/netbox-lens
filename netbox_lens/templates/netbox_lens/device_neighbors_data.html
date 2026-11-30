@@ -1,8 +1,9 @@
 {% load i18n %}
+{% load lens_filters %}
 <div class="card-header d-flex align-items-center gap-2">
   <h5 class="mb-0">{% trans "Neighbors" %}</h5>
   {% if lens_neighbors %}<span class="badge text-bg-secondary">{{ lens_neighbors|length }}</span>{% endif %}
-  <span class="text-muted small ms-auto">{% trans "LLDP/CDP, as of Netdisco's last discover" %}</span>
+  <span class="text-muted small ms-auto">{% trans "LLDP/CDP, last discover" %} {% if lens_last_discover %}<span title="{{ lens_last_discover|lens_absolute }}">{{ lens_last_discover|lens_relative }}</span>{% else %}—{% endif %}</span>
 </div>
 {% if not lens_device_ip %}
 <div class="card-body text-muted">{% trans "No primary IPv4, so no Netdisco data." %}</div>

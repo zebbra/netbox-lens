@@ -93,7 +93,7 @@ def _device_param(query):
         return f"%{query}%"
 
 
-def build_down_ports(backend, min_days=30, oper="down", admin="any", basis=None, device_query=None,
+def build_down_ports(backend, min_days=180, oper="down", admin="any", basis=None, device_query=None,
                      interface_query=None, description_query=None, vlan_query=None,
                      grafana_template=None):
     """Returns (rows, total, truncated, limited, error). limited: no filter

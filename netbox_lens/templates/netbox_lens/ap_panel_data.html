@@ -1,0 +1,28 @@
+{% load i18n %}
+{% load lens_filters %}
+<table class="table table-hover attr-table table-sm mb-0">
+  <tr>
+    <th scope="row" class="text-nowrap">{% trans "Controller" %}</th>
+    <td>{% if lens_wlc %}<a href="{{ lens_wlc.get_absolute_url }}">{{ lens_wlc.name }}</a>{% else %}<span class="text-muted">{% trans "none set (the WLC sync sets it)" %}</span>{% endif %}</td>
+  </tr>
+  <tr>
+    <th scope="row" class="text-nowrap">{% trans "Uplink" %}</th>
+    <td>
+      {% if lens_uplink %}
+      {% if lens_uplink.switch_url %}<a href="{{ lens_uplink.switch_url }}">{{ lens_uplink.switch }}</a>{% else %}{{ lens_uplink.switch }}{% endif %} ·
+      {% if lens_uplink.port_url %}<a href="{{ lens_uplink.port_url }}">{{ lens_uplink.port }}</a>{% else %}{{ lens_uplink.port }}{% endif %}
+      {% if lens_uplink.vlan and lens_uplink.vlan != "0" %}<span class="text-muted small">VLAN {{ lens_uplink.vlan }}</span>{% endif %}
+      {% else %}<span class="text-muted" title="{% trans 'Netdisco has no active sighting of the AP’s own (wired) MAC' %}">—</span>{% endif %}
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" class="text-nowrap">{% trans "Clients" %}</th>
+    <td>
+      {% if lens_client_count is None %}
+      <span class="text-muted" title="{% if not lens_wlc %}{% trans 'No controller set' %}{% elif not lens_radio_ports %}{% trans 'No radio MAC on the AP’s Dot11Radio interfaces (the WLC sync sets it)' %}{% else %}{% trans 'The WLC has no primary IP or no backend is configured' %}{% endif %}">—</span>
+      {% else %}
+      <a href="{% url 'dcim:device_lens_clients' pk=lens_device_pk %}">{{ lens_client_count }} {% trans "active" %}</a>
+      {% endif %}
+    </td>
+  </tr>
+</table>

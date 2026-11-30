@@ -1,0 +1,18 @@
+{% load i18n %}
+{# AP device page: an AP isn't a Netdisco device, so its card comes from the WLC (clients) and the switch it hangs off. Data loads after the page. #}
+<div class="card mb-3">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="mdi mdi-network" aria-hidden="true"></i>
+    <strong>{% trans "Netdisco" %}</strong>
+    <i class="mdi mdi-information-outline text-muted" aria-hidden="true"
+       title="{% trans 'Access point: clients from its WLC, uplink from the switch port Netdisco sees it on.' %}"></i>
+  </div>
+  <div class="card-body">
+    <div hx-get="{% url 'plugins:netbox_lens:ap_panel_data' pk=lens_device_pk %}" hx-trigger="load" hx-swap="outerHTML">
+      <div class="text-muted small d-flex align-items-center gap-2">
+        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+        {% trans "Loading from Netdisco…" %}
+      </div>
+    </div>
+  </div>
+</div>

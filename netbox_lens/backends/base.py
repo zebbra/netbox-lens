@@ -114,6 +114,12 @@ class LensBackend(ABC):
     def ip_holder(self, device_ip: str) -> dict | None:
         return None
 
+    def port_nodes(self, device_ip: str, port: str) -> list:
+        return []
+
+    def mac_sightings(self, macs) -> list:
+        return []
+
     def sighting_history(self, macs) -> tuple[list, str | None]:
         return [], None
 

@@ -1,0 +1,28 @@
+{% load i18n %}
+{# "Show inactive" switch: hides tr.lens-inactive rows inside the enclosing [data-lens-inactive-scope], unless nothing is active (then it starts on, else the table would be empty). #}
+<div class="form-check form-switch small mb-0 d-none {{ toggle_class }}">
+  <input class="form-check-input" type="checkbox" id="lens-inactive-{{ toggle_id }}">
+  <label class="form-check-label text-muted" for="lens-inactive-{{ toggle_id }}">
+    {% trans "Show inactive" %} (<span></span>)
+    <i class="mdi mdi-information-outline" aria-hidden="true"
+       title="{% trans 'MACs Netdisco still keeps for this port but no longer sees (archived)' %}"></i>
+  </label>
+</div>
+<script>
+(function () {
+  var box = document.currentScript.previousElementSibling;
+  var scope = box.closest('[data-lens-inactive-scope]');
+  var gone = scope.querySelectorAll('tr.lens-inactive');
+  var all = scope.querySelectorAll('tbody tr.lens-row');
+  if (!gone.length) return;
+  var input = box.querySelector('input');
+  box.querySelector('span').textContent = gone.length;
+  box.classList.remove('d-none');
+  function apply() {
+    gone.forEach(function (tr) { tr.classList.toggle('d-none', !input.checked); });
+  }
+  input.checked = gone.length === all.length;
+  input.addEventListener('change', apply);
+  apply();
+})();
+</script>

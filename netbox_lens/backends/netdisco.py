@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import requests
+from urllib.parse import quote
 
 from .base import BackendStatus, LensBackend, SearchResult
 
@@ -924,6 +925,20 @@ class NetdiscoBackend(LensBackend):
             }
         except Exception:
             return {}
+
+    def port_nodes(self, device_ip: str, port: str) -> list:
+        """Every node Netdisco keeps on one port, active and archived (e.g.
+        the clients of one AP radio on a WLC, "<radio MAC>.<slot>"): one
+        small call instead of the device's whole node list."""
+        data, _ = self._get_json(f"object/device/{device_ip}/port/{quote(port, safe='')}/nodes")
+        return data if isinstance(data, list) else []
+
+    def mac_sightings(self, macs) -> list:
+        """Active sightings of a few exact MACs, newest first."""
+        try:
+            return self._sightings_for_macs(list(macs)[:MAX_SIGHTING_FOLLOWUPS], archived=False)
+        except requests.RequestException:
+            return []
 
     def ip_holder(self, device_ip: str) -> dict | None:
         """Another Netdisco device that has device_ip as an alias (an

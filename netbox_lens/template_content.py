@@ -445,15 +445,31 @@ def device_neighbors_context(device):
     the Neighbors tab. One /ports call, only when the tab is opened."""
     ip = _device_ip(device)
     backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {})) if ip else []
+    neighbors, last_discover = [], None
+    if backends:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            neighbors_f = executor.submit(_fetch_neighbors, backends, ip)
+            summaries_f = executor.submit(_device_summaries, backends, ip)
+            neighbors = _link_neighbors(neighbors_f.result(), device=device)
+            last_discover = next((s.get("last_discover") for _, s in summaries_f.result() if s.get("last_discover")), None)
     return {
         "lens_device_ip": ip,
         "lens_enabled": bool(backends),
-        "lens_neighbors": _link_neighbors(_fetch_neighbors(backends, ip), device=device) if backends else [],
+        "lens_neighbors": neighbors,
+        # neighbors come from the discover job: as old as that
+        "lens_last_discover": last_discover,
     }
 
 
 def device_panel_enabled(device, config):
-    return bool(device.role) and device.role.slug in config.get("device_panel_roles", ())
+    """A role listed in device_panel_roles also covers its child roles
+    (e.g. leaf and spine under switch)."""
+    roles = set(config.get("device_panel_roles", ()))
+    if not device.role or not roles:
+        return False
+    if device.role.slug in roles:
+        return True
+    return device.role.get_ancestors().filter(slug__in=roles).exists()
 
 
 class DeviceLensPanel(PluginTemplateExtension):
@@ -463,6 +479,9 @@ class DeviceLensPanel(PluginTemplateExtension):
         if not self.context["request"].user.has_perm("netbox_lens.use_lens"):
             return ""
         device = self.context["object"]
+        if is_ap(device):
+            # an AP isn't a Netdisco device: its card comes from the WLC and the uplink switch
+            return self.render("netbox_lens/ap_panel.html", extra_context={"lens_device_pk": device.pk})
         if not device_panel_enabled(device, settings.PLUGINS_CONFIG.get("netbox_lens", {})):
             return ""
         # No backend calls here: this renders the quick-search links plus
@@ -494,38 +513,48 @@ def interface_port_context(iface):
             "lens_device_name": getattr(iface.device, "name", None)}
 
 
-def interface_nodes_context(iface, history=False):
-    """Nodes on one interface — the interface panel's "MACs", loaded on
-    request by LensInterfaceNodesDataView. history: every MAC Netdisco still
-    keeps for the port (also long gone ones), newest first."""
+def _with_clients(backends, nodes):
+    """Client IP/name from ARP, where some router has resolved the MAC.
+    Active MACs first, then the newest gone ones, capped."""
+    order = sorted(nodes, key=lambda n: (not n.get("active"), ""))
+    macs = list(dict.fromkeys(n["mac"] for n in order if n.get("mac")))[:MAX_RESOLVED_MACS]
+    with ThreadPoolExecutor() as executor:
+        clients = dict(zip(macs, executor.map(lambda mac: _resolve_mac(backends, mac), macs)))
+    for n in nodes:
+        client = clients.get(n.get("mac")) or {}
+        n["client_ip"] = client.get("ip")
+        n["client_name"] = client.get("dns")
+
+
+def interface_nodes_context(iface):
+    """The interface's MACs tab: every MAC Netdisco keeps for the port, active
+    and gone ones, newest first, from the per-port endpoint (not the device's
+    whole node list). The template shows the active ones and a switch for the
+    rest."""
     ip = _device_ip(iface.device)
     backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {})) if ip else []
-    nodes = []
-    truncated = False
-    if backends and history:
-        nodes = [dict(n) for n in _device_nodes(backends, ip, port=iface.name, since=HISTORY_SINCE)]
+    nodes, nac, summary, truncated = [], None, {}, False
+    if backends:
+        backend = backends[0]
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            nodes_f = executor.submit(backend.port_nodes, ip, iface.name)
+            pae_f = executor.submit(backend.port_pae, ip, iface.name)
+            # the MACs come from the device's macsuck job: as old as that
+            summary_f = executor.submit(backend.device_summary, ip)
+            nodes = [dict(n) for n in nodes_f.result()]
+            nac, summary = _nac(pae_f.result()), summary_f.result() or {}
         nodes.sort(key=lambda n: n.get("time_last") or "", reverse=True)
         truncated = len(nodes) > MAX_HISTORY_NODES
         nodes = nodes[:MAX_HISTORY_NODES]
-    elif backends:
-        nodes = [dict(n) for n in _device_nodes(backends, ip, port=iface.name) if n.get("active")]
-    if backends:
-        # client IP/name from ARP, where some router has resolved the MAC
-        macs = list(dict.fromkeys(n["mac"] for n in nodes if n.get("mac")))[:MAX_RESOLVED_MACS]  # newest first in history
-        with ThreadPoolExecutor() as executor:
-            clients = dict(zip(macs, executor.map(lambda mac: _resolve_mac(backends, mac), macs)))
-        for n in nodes:
-            client = clients.get(n.get("mac")) or {}
-            n["client_ip"] = client.get("ip")
-            n["client_name"] = client.get("dns")
-    nac = _nac(backends[0].port_pae(ip, iface.name)) if backends else None
+        _with_clients(backends, nodes)
     for n in nodes:
         n["nac_session"] = _is_nac_session(nac, n.get("mac"))
     return {
+        "lens_last_macsuck": summary.get("last_macsuck"),
         "lens_nac": nac,
         "lens_nodes": nodes, "lens_device_ip": ip, "lens_port": iface.name,
         "lens_device_name": getattr(iface.device, "name", None),
-        "lens_history": history, "lens_truncated": truncated, "lens_max": MAX_HISTORY_NODES,
+        "lens_truncated": truncated, "lens_max": MAX_HISTORY_NODES,
     }
 
 
@@ -567,8 +596,7 @@ def apply_port_nac(rows, backend):
             r["nac_session"] = _is_nac_session(nac, r.get("mac"))
 
 
-# Port history: everything Netdisco keeps (its node expiry decides how far back).
-HISTORY_SINCE = "2000-01-01"
+# A port's MACs: everything Netdisco keeps (its node expiry decides how far back).
 MAX_HISTORY_NODES = 500
 
 # An access port has a handful of MACs; cap the per-MAC ARP lookups for
@@ -582,6 +610,118 @@ def _resolve_mac(backends, mac):
         if result:
             return result
     return None
+
+
+_DOT11RADIO_RE = re.compile(r"^dot11radio(\d+)$", re.I)
+
+
+def is_ap(device):
+    roles = settings.PLUGINS_CONFIG.get("netbox_lens", {}).get("ap_roles") or ()
+    return bool(device.role) and device.role.slug in roles
+
+
+def _ap_controller(device):
+    """The AP's WLC, from the object CF discobox's WLC sync sets."""
+    cf_name = settings.PLUGINS_CONFIG.get("netbox_lens", {}).get("wlc_controller_cf") or "controller"
+    wlc = device.cf.get(cf_name)
+    if isinstance(wlc, int) and NbDevice:
+        wlc = NbDevice.objects.filter(pk=wlc).select_related("primary_ip4").first()
+    return wlc if NbDevice and isinstance(wlc, NbDevice) else None
+
+
+def _ap_radio_ports(device):
+    """The AP's radios as the WLC names them in Netdisco: "<radio base
+    MAC>.<slot>". discobox puts the base MAC on the AP's first Dot11Radio
+    interface; the slots come from the Dot11Radio<slot> interface names."""
+    if not NbInterface or not NbMACAddress:
+        return []
+    radios = [i for i in NbInterface.objects.filter(device=device, name__istartswith="dot11radio").only("pk", "name")
+              if _DOT11RADIO_RE.match(i.name)]
+    base = NbMACAddress.objects.filter(interface__in=radios).values_list("mac_address", flat=True).first()
+    if not base:
+        return []
+    slots = sorted({int(_DOT11RADIO_RE.match(i.name).group(1)) for i in radios})
+    return [f"{str(base).lower()}.{slot}" for slot in slots]
+
+
+def _ap_clients(device, backends):
+    """WLAN clients on the AP, active and gone ones: one Netdisco call per
+    radio port on the WLC. None when that can't be asked (no WLC, no radio
+    MAC, no backend)."""
+    wlc = _ap_controller(device)
+    wlc_ip = _device_ip(wlc) if wlc else None
+    ports = _ap_radio_ports(device)
+    if not (wlc_ip and ports and backends):
+        return None
+    backend = backends[0]
+    with ThreadPoolExecutor(max_workers=len(ports)) as executor:
+        results = list(executor.map(lambda p: backend.port_nodes(wlc_ip, p), ports))
+    clients = []
+    for port, rows in zip(ports, results):
+        for n in rows:
+            clients.append({**n, "radio": port.rsplit(".", 1)[1]})
+    clients.sort(key=lambda n: n.get("time_last") or "", reverse=True)
+    return clients
+
+
+def _ap_uplink(device, backends):
+    """The switch port the AP hangs off: where Netdisco sees the AP's own
+    (wired) MAC, from NetBox's non-radio interfaces of the AP."""
+    if not backends or not NbMACAddress:
+        return None
+    macs = [str(m).lower() for m in NbMACAddress.objects.filter(interface__device=device).exclude(
+        interface__name__istartswith="dot11radio").values_list("mac_address", flat=True)]
+    if not macs:
+        return None
+    for s in backends[0].mac_sightings(macs):
+        if s.get("active") and s.get("port") and not _RADIO_PORT_RE.match(s.get("port") or ""):
+            name = (s.get("device") or {}).get("name") or s.get("switch")
+            switch = None
+            if NbDevice:
+                switch = (NbDevice.objects.filter(primary_ip4__address__net_host=s.get("switch")).first()
+                          or NbDevice.objects.filter(name=name).first())
+            iface = NbInterface.objects.filter(device=switch, name=s["port"]).first() if switch and NbInterface else None
+            return {
+                "switch": switch.name if switch else name,
+                "switch_url": switch.get_absolute_url() if switch else None,
+                "port": s["port"],
+                "port_url": iface.get_absolute_url() if iface else None,
+                "vlan": s.get("vlan"),
+                "time_last": s.get("time_last"),
+            }
+    return None
+
+
+def ap_panel_context(device):
+    """The AP's Netdisco card: its WLC, uplink switch port and client count."""
+    backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {}))
+    wlc = _ap_controller(device)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        clients_f = executor.submit(_ap_clients, device, backends)
+        uplink_f = executor.submit(_ap_uplink, device, backends)
+        clients, uplink = clients_f.result(), uplink_f.result()
+    return {
+        "lens_device_pk": device.pk,
+        "lens_wlc": wlc,
+        "lens_uplink": uplink,
+        "lens_client_count": None if clients is None else sum(1 for c in clients if c.get("active")),
+        "lens_radio_ports": _ap_radio_ports(device),
+    }
+
+
+def ap_clients_context(device):
+    """The AP's Clients tab: its active WLAN clients with IP/name from ARP."""
+    backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {}))
+    clients = _ap_clients(device, backends)
+    if clients:
+        clients = clients[:MAX_HISTORY_NODES]
+        _with_clients(backends, clients)
+    wlc = _ap_controller(device)
+    wlc_ip = _device_ip(wlc) if wlc else None
+    # clients come from the WLC's macsuck job: as old as that
+    summary = backends[0].device_summary(wlc_ip) if backends and wlc_ip else {}
+    return {"lens_clients": clients, "lens_wlc": wlc, "lens_device_pk": device.pk,
+            "lens_last_macsuck": (summary or {}).get("last_macsuck")}
 
 
 class InterfaceLensPanel(PluginTemplateExtension):

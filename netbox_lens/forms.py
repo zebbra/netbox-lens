@@ -365,7 +365,7 @@ class DownPortsForm(forms.Form):
         min_value=0,
         max_value=3650,
         required=False,
-        initial=30,
+        initial=180,
         widget=forms.NumberInput(attrs={
             "class": "form-control form-control-sm",
             "style": "width: 6em",
@@ -384,7 +384,7 @@ class DownPortsForm(forms.Form):
         if cleaned.get("vlan") and not cleaned["vlan"].isdigit():
             raise forms.ValidationError("VLAN must be numeric.")
         if cleaned.get("min_days") is None:
-            cleaned["min_days"] = 30
+            cleaned["min_days"] = 180
         cleaned["admin"] = cleaned.get("admin") or "any"
         cleaned["oper"] = cleaned.get("oper") or "down"
         return cleaned

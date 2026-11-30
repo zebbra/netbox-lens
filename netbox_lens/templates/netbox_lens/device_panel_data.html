@@ -58,7 +58,8 @@
     </div>
     {% elif not lens_found %}
     <div class="d-flex align-items-center gap-2">
-      <span class="text-muted">{% trans "Device not found in" %} {{ lens_backends|join:", " }}.</span>
+      <span class="text-muted">{% blocktrans with ip=lens_device_ip backends=lens_backends|join:", " %}No device at {{ ip }} in {{ backends }}.{% endblocktrans %}</span>
+      {% if lens_can_trigger %}{% include "netbox_lens/refresh_ip_button.html" %}{% endif %}
       {% if lens_can_trigger %}
       <form method="post" action="{% url 'plugins:netbox_lens:discover' pk=lens_device_pk %}" class="d-inline">
         {% csrf_token %}
@@ -71,19 +72,18 @@
     </div>
     <hr class="my-3">
     {% endif %}
+    {% if lens_found %}
+    {# the primary IP itself is on the device page already: only what to do with it #}
+    <div class="d-flex justify-content-end align-items-center gap-2 small mb-1">
+      {% for label, url in lens_web_links %}
+      <a href="{{ url }}" target="_blank" rel="noopener">{% trans "Open in" %} {{ label }} <i class="mdi mdi-open-in-new" aria-hidden="true"></i></a>
+      {% endfor %}
+      {% if lens_can_trigger %}{% include "netbox_lens/refresh_ip_button.html" %}{% endif %}
+    </div>
+    {% endif %}
     <div class="row">
       <div class="col-4">
         <table class="table table-hover attr-table table-sm mb-2">
-          <tr>
-            <th scope="row" class="text-nowrap">{% trans "Linked IP" %}</th>
-            <td>
-              {{ lens_device_ip }}
-              {% for label, url in lens_web_links %}
-              <a href="{{ url }}" target="_blank" rel="noopener" title="{% trans "Open in" %} {{ label }}"><i class="mdi mdi-open-in-new" aria-hidden="true"></i></a>
-              {% endfor %}
-              {% if lens_can_trigger %}{% include "netbox_lens/refresh_ip_button.html" with lens_refresh_ip_compact=True %}{% endif %}
-            </td>
-          </tr>
           {% for label, summary in lens_summaries %}
           {% if summary.model %}
           <tr><th scope="row" class="text-nowrap">{% trans "Model" %}</th><td>{{ summary.model }}</td></tr>
