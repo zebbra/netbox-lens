@@ -43,11 +43,22 @@ menu = PluginMenu(
                     link_text="NAC Status",
                     permissions=["netbox_lens.use_lens"],
                 ),
+            ),
+        ),
+        (
+            _("Issues"),
+            tuple(
                 PluginMenuItem(
-                    link="plugins:netbox_lens:ip_aliases",
-                    link_text=_("IP Aliases"),
-                    permissions=["netbox_lens.use_lens"],
-                ),
+                    link=f"plugins:netbox_lens:issues_{name}",
+                    link_text=text,
+                    permissions=["netbox_lens.trigger_lens"],
+                )
+                for name, text in (
+                    ("ip_aliases", _("IP Aliases")),
+                    ("not_in_netdisco", _("Not in Netdisco")),
+                    ("not_in_netbox", _("Not in NetBox")),
+                    ("tag_mismatches", _("Tag Mismatches")),
+                )
             ),
         ),
         (

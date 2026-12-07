@@ -1,3 +1,4 @@
+from django.views.generic import RedirectView
 from django.urls import path
 
 from . import views
@@ -19,7 +20,9 @@ urlpatterns = [
     path("macsuck/<int:pk>/", views.LensTriggerJobView.as_view(job_method="trigger_macsuck"), name="macsuck"),
     path("arpnip/<int:pk>/", views.LensTriggerJobView.as_view(job_method="trigger_arpnip"), name="arpnip"),
     path("renumber/<int:pk>/", views.LensRenumberView.as_view(), name="renumber"),
-    path("ip-aliases/", views.LensIpAliasesView.as_view(), name="ip_aliases"),
+    *[path(f"issues/{kind}/", views.LensIssuesView.as_view(), {"kind": kind},
+           name=f"issues_{kind.replace('-', '_')}") for kind in views.ISSUE_KINDS],
+    path("ip-aliases/", RedirectView.as_view(pattern_name="plugins:netbox_lens:issues_ip_aliases", permanent=False), name="ip_aliases"),
     path("rebuild/<int:pk>/", views.LensRebuildInventoryView.as_view(), name="rebuild_inventory"),
     path("rebuild-now/<int:pk>/", views.LensRebuildNowView.as_view(), name="rebuild_now"),
     path("refresh-ip/<int:pk>/", views.LensRefreshIpView.as_view(), name="refresh_ip"),

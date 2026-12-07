@@ -14,7 +14,8 @@ from django.core.cache import cache
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.db.models import F, Q
-from django.http import HttpResponse, QueryDict
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -300,9 +301,18 @@ class LensStatusView(PermissionRequiredMixin, View):
                 result = {"ok": ok, "data": data, "error": error}
                 discobox_result["stats"] = result
 
+        st = ((discobox_result or {}).get("stats") or {}).get("data") or {}
+        issue_links = [
+            ("plugins:netbox_lens:issues_not_in_netdisco", _("Not in Netdisco"), st.get("not_in_netdisco_count")),
+            ("plugins:netbox_lens:issues_not_in_netbox", _("Not in NetBox"), st.get("not_in_netbox_count")),
+            ("plugins:netbox_lens:issues_tag_mismatches", _("Tag mismatches"), st.get("tag_mismatches_count")),
+            ("plugins:netbox_lens:issues_ip_aliases", _("IP aliases"), st.get("ip_aliases_count")),
+        ]
         return render(request, "netbox_lens/status.html", {
             "statuses": statuses,
             "discobox_health": discobox_result,
+            "issue_links": issue_links,
+            "lens_can_fix": request.user.has_perm("netbox_lens.trigger_lens"),
             "lens_can_trigger": request.user.has_perm("netbox_lens.trigger_lens"),
             "lens_version": apps.get_app_config("netbox_lens").version,
             "config_error": None if backends else (
@@ -475,36 +485,97 @@ class LensTriggerJobView(PermissionRequiredMixin, View):
             else:
                 messages.error(request, message)
 
-        return redirect(device.get_absolute_url())
+        return redirect(_safe_next(request, device.get_absolute_url()))
 
 
-class LensIpAliasesView(PermissionRequiredMixin, View):
-    """discobox's last gaps run: NetBox primary IPs that Netdisco has only
-    as an alias of a device. Same device = renumber candidate (button on the
-    device page), else a cluster member or an address conflict."""
-    permission_required = "netbox_lens.use_lens"
+# discobox's gap lists shown as Issues: (list key in /gaps, title)
+ISSUE_KINDS = {
+    "ip-aliases": ("ip_aliases_list", "IP aliases"),
+    "not-in-netdisco": ("not_in_netdisco_list", "Not in Netdisco"),
+    "not-in-netbox": ("not_in_netbox_list", "Not in NetBox"),
+    "tag-mismatches": ("tag_mismatches_list", "Tag mismatches"),
+}
 
-    def get(self, request):
-        from .discobox import ip_aliases
-        from ipam.models import IPAddress
+
+def _safe_next(request, fallback):
+    nxt = request.POST.get("next") or ""
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
+        return nxt
+    return fallback
+
+
+def _devices_by_primary_ip(ips):
+    from ipam.models import IPAddress
+    q = Q()
+    for ip in ips:
+        q |= Q(address__net_host=ip)
+    if not q:
+        return {}
+    return {str(d.primary_ip4.address.ip): d for d in
+            NbDevice.objects.filter(primary_ip4__in=IPAddress.objects.filter(q)).select_related("primary_ip4")}
+
+
+def _renumber_states(backend, rows):
+    """Newest renumber job per Netdisco IP, for the same-device rows: the
+    entry stays in discobox's list until its next gaps run."""
+    wanted = [r for r in rows if r.get("same_device") and r.get("netdisco_ip")]
+    if not backend or not wanted:
+        return
+    def newest(ip):
+        return next((j for j in backend.device_jobs(ip, limit=20) or [] if j.get("action") == "renumber"), None)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for r, job in zip(wanted, executor.map(lambda r: newest(r["netdisco_ip"]), wanted)):
+            r["renumber_job"] = job
+
+
+def _issue_count(data, list_key):
+    """Same count as discobox's status page: without offline/stale entries."""
+    return sum(1 for r in data.get(list_key) or []
+               if isinstance(r, dict) and r.get("status") != "down" and not r.get("stale"))
+
+
+class LensIssuesView(PermissionRequiredMixin, View):
+    """discobox's gap lists (last gaps run, hourly) as things for admins and
+    editors to fix, each row linked to its NetBox device with the action
+    that fixes it. Reports are for users; Issues are the to-do side."""
+    permission_required = "netbox_lens.trigger_lens"
+
+    def get(self, request, kind):
+        from .discobox import gaps
+        if kind not in ISSUE_KINDS:
+            raise Http404
+        key, title = ISSUE_KINDS[kind]
         config = settings.PLUGINS_CONFIG.get("netbox_lens", {})
-        ok, rows, error = ip_aliases(config.get("discobox", {}))
-        rows = [dict(r) for r in rows or [] if isinstance(r, dict) and r.get("ip")]
-        if rows:
-            q = Q()
-            for r in rows:
-                q |= Q(address__net_host=r["ip"])
-            by_ip = {str(d.primary_ip4.address.ip): d for d in
-                     NbDevice.objects.filter(primary_ip4__in=IPAddress.objects.filter(q)).select_related("primary_ip4")}
-            web_backend = next(iter(get_backends(config)), None)
-            for r in rows:
-                dev = by_ip.get(r["ip"])
-                r["nb_device"] = dev
-                r["netdisco_url"] = web_backend.device_web_url(r["netdisco_ip"]) if web_backend and r.get("netdisco_ip") else None
-        rows.sort(key=lambda r: (not r.get("same_device"), (r.get("name") or "").lower()))
-        return render(request, "netbox_lens/ip_aliases.html", {
-            "rows": rows, "error": error,
-            "renumber_count": sum(1 for r in rows if r.get("same_device")),
+        ok, data, error = gaps(config.get("discobox", {}))
+        data = data or {}
+        if ok and key not in data:
+            error = "This discobox does not report this list yet (IP aliases need 2.11 or later)."
+        rows = [dict(r) for r in data.get(key) or [] if isinstance(r, dict) and r.get("ip")]
+        for r in rows:
+            # listed but not counted by discobox (and skipped by discover-missing):
+            # offline per liveness, or not discovered for too long
+            r["muted"] = r.get("status") == "down" or bool(r.get("stale"))
+        backends = get_backends(config)
+        web = backends[0] if backends else None
+        by_ip = _devices_by_primary_ip({r["ip"] for r in rows}) if kind != "not-in-netbox" else {}
+        for r in rows:
+            r["nb_device"] = by_ip.get(r["ip"])
+            nd_ip = r.get("netdisco_ip") or (r["ip"] if kind != "not-in-netdisco" else None)
+            r["netdisco_url"] = web.device_web_url(nd_ip) if web and nd_ip else None
+        if kind == "ip-aliases":
+            _renumber_states(web, rows)
+            rows.sort(key=lambda r: (not r.get("same_device"), (r.get("name") or "").lower()))
+        elif kind == "not-in-netbox":
+            rows.sort(key=lambda r: (r["muted"], (r.get("name") or "").lower()))
+        else:
+            rows.sort(key=lambda r: (r["muted"], (r.get("name") or "").lower()))
+        return render(request, "netbox_lens/issues.html", {
+            "kind": kind, "title": title, "rows": rows, "error": error,
+            "kinds": [(f"plugins:netbox_lens:issues_{k.replace('-', '_')}", k, t, _issue_count(data, lk))
+                      for k, (lk, t) in ISSUE_KINDS.items()],
+            "gaps_finished": data.get("finished"),
+            "gaps_running": data.get("running"),
+            "lens_can_trigger": True,
         })
 
 
@@ -531,7 +602,7 @@ class LensRenumberView(PermissionRequiredMixin, View):
                                        "This can take a few minutes; the Netdisco card shows the status.")
             else:
                 messages.error(request, message)
-        return redirect(device.get_absolute_url())
+        return redirect(_safe_next(request, device.get_absolute_url()))
 
 
 def _interpret_rebuild_result(ok, data, error):

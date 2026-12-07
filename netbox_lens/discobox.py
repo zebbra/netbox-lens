@@ -89,12 +89,11 @@ def stats(config):
         return False, None, str(exc)
 
 
-def ip_aliases(config):
+def gaps(config):
     """
-    Call discobox's /ip-aliases (>= 2.11, unauthenticated): NetBox primary
-    IPs Netdisco has as an alias of another device, from the last gaps run.
-    [{ip, name, netdisco_ip, netdisco_name, same_device}]; same_device means
-    Netdisco keys this device on the wrong IP (a renumber candidate).
+    Call discobox's /gaps?lists=true (unauthenticated): the last gaps run
+    (hourly) with counts, finished/age_s and the lists not_in_netdisco_list,
+    not_in_netbox_list, tag_mismatches_list and (>= 2.11) ip_aliases_list.
 
     Returns (ok, data, error).
     """
@@ -103,16 +102,15 @@ def ip_aliases(config):
         return False, None, "Discobox URL is not configured."
     try:
         resp = requests.get(
-            f"{base_url}/ip-aliases",
+            f"{base_url}/gaps",
+            params={"lists": "true"},
             headers={"Accept": "application/json"},
-            timeout=config.get("timeout", 15),
+            timeout=config.get("timeout", 30),
             verify=config.get("verify_ssl", True),
         )
-        if resp.status_code == 404:
-            return False, None, "This discobox has no /ip-aliases yet (needs 2.11 or later)."
         resp.raise_for_status()
-        data = resp.json() if resp.content else []
-        return True, data if isinstance(data, list) else [], None
+        data = resp.json() if resp.content else {}
+        return True, data if isinstance(data, dict) else {}, None
     except requests.exceptions.RequestException as exc:
         return False, None, str(exc)
 

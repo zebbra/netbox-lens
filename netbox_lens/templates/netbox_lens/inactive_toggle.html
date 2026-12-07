@@ -3,9 +3,9 @@
 <div class="form-check form-switch small mb-0 d-none {{ toggle_class }}">
   <input class="form-check-input" type="checkbox" id="lens-inactive-{{ toggle_id }}">
   <label class="form-check-label text-muted" for="lens-inactive-{{ toggle_id }}">
-    {% trans "Show inactive" %} (<span></span>)
+    {% if toggle_label %}{{ toggle_label }}{% else %}{% trans "Show inactive" %}{% endif %} (<span></span>)
     <i class="mdi mdi-information-outline" aria-hidden="true"
-       title="{% trans 'MACs Netdisco still keeps for this port but no longer sees (archived)' %}"></i>
+       title="{% if toggle_title %}{{ toggle_title }}{% else %}{% trans 'MACs Netdisco still keeps for this port but no longer sees (archived)' %}{% endif %}"></i>
   </label>
 </div>
 <script>
