@@ -965,7 +965,7 @@ class NetdiscoBackend(LensBackend):
             return None
         return f"{web_url}/device?tab=details&q={device_ip}"
 
-    def _trigger_job(self, action: str, device_ip: str, extra: dict | None = None) -> tuple[bool, str]:
+    def _trigger_job(self, action: str, device_ip: str, extra: dict | str | None = None) -> tuple[bool, str]:
         base_url = self.config.get("url", "").rstrip("/")
         if not base_url:
             return False, "Netdisco URL is not configured."
@@ -974,7 +974,7 @@ class NetdiscoBackend(LensBackend):
             return False, "No Netdisco admin token configured for triggering jobs."
         job = {"action": action, "device": device_ip}
         if extra:
-            job["extra"] = json.dumps(extra)
+            job["extra"] = extra if isinstance(extra, str) else json.dumps(extra)
         try:
             resp = requests.post(
                 f"{base_url}/api/v1/queue/jobs",
@@ -1094,6 +1094,15 @@ class NetdiscoBackend(LensBackend):
 
     def trigger_arpnip(self, device_ip: str) -> tuple[bool, str]:
         return self._trigger_job("arpnip", device_ip)
+
+    def trigger_renumber(self, device_ip: str, new_ip: str) -> tuple[bool, str]:
+        """netdisco-do renumber -d device_ip -e new_ip: keeps port log, MAC/ARP
+        history and device IPs. Its check phase refuses a new IP that is
+        another device; an alias of the same device passes."""
+        ok, message = self._trigger_job("renumber", device_ip, extra=new_ip)
+        if ok:
+            message = f"Renumber job queued: {device_ip} → {new_ip}."
+        return ok, message
 
     def status(self) -> BackendStatus:
         s = BackendStatus(backend=self.name, label=self.label, icon=self.icon)

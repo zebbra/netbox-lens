@@ -19,7 +19,39 @@
       {% endif %}
     </div>
     {% endif %}
-    {% if lens_ip_holder.nb_url %}
+    {% if lens_ip_self %}
+    {% with job=lens_renumber_job %}
+    <div class="d-flex align-items-start gap-2">
+      <i class="mdi mdi-information-outline text-muted" aria-hidden="true"></i>
+      <div class="flex-grow-1">
+        <span class="text-muted">{% blocktrans with ip=lens_device_ip backend=lens_ip_holder.backend nd_ip=lens_ip_holder.ip %}{{ backend }} knows this device as <code>{{ nd_ip }}</code>; {{ ip }} is only an alias there. The data below comes through {{ nd_ip }}.{% endblocktrans %}</span>
+        {% if job and job.status == "queued" or job and job.status == "running" %}
+        <div class="small mt-1">
+          <span class="badge text-bg-info">{% if job.status == "running" %}{% trans "Renumber running" %}{% else %}{% trans "Renumber queued" %}{% endif %}</span>
+          <span class="text-muted">{% blocktrans with since=job.entered|lens_relative %}since {{ since }}; the card changes once Netdisco has run it.{% endblocktrans %}</span>
+        </div>
+        {% elif job and job.status == "error" %}
+        <div class="small mt-1">
+          <span class="badge text-bg-danger">{% trans "Renumber failed" %}</span>
+          <span class="text-muted" title="{{ job.finished|lens_absolute }}">{{ job.log|default:"" }}</span>
+        </div>
+        {% endif %}
+      </div>
+      {% if lens_can_trigger %}{% if not job or job.status != "queued" and job.status != "running" %}
+      <form method="post" action="{% url 'plugins:netbox_lens:renumber' pk=lens_device_pk %}" class="d-inline"
+            onsubmit="return confirm(this.dataset.confirm)"
+            data-confirm="{% blocktrans with ip=lens_device_ip nd_ip=lens_ip_holder.ip %}Renumber this device in Netdisco from {{ nd_ip }} to {{ ip }}? Port log, MAC/ARP history and device IPs are kept. Not for a cluster VIP: Netdisco would then poll whichever member is active.{% endblocktrans %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm btn-outline-warning py-0 px-2 text-nowrap"
+                title="{% trans 'Queue a renumber job in Netdisco to the NetBox primary IP' %}">
+          <i class="mdi mdi-swap-horizontal" aria-hidden="true"></i> {% trans "Renumber in Netdisco" %}
+        </button>
+      </form>
+      {% endif %}{% endif %}
+    </div>
+    {% endwith %}
+    <hr class="my-3">
+    {% elif lens_ip_holder.nb_url %}
     <div class="text-muted">
       <i class="mdi mdi-information-outline" aria-hidden="true"></i>
       {% blocktrans with ip=lens_device_ip backend=lens_ip_holder.backend %}{{ backend }} has {{ ip }} as an alias of{% endblocktrans %}

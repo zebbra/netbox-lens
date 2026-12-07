@@ -34,7 +34,7 @@ from .discobox import rebuild_inventory, refresh_ip, set_paused, sync_all, stats
 from .down_ports import build_down_ports
 from .forms import BASIS_CHOICES, ArpHistoryForm, DownPortsForm, InterfaceSearchForm, MacHistoryForm, NacStatusForm, NodeSearchForm
 from .interface_search import apply_live_status, apply_vm_oper_status, build_interface_list
-from .template_content import ap_clients_context, ap_panel_context, apply_ap_radio_links, apply_port_nac, apply_transit_ports, device_ip_conflict, merge_ap_uplinks, device_neighbors_context, device_panel_context, device_panel_enabled, is_ap, interface_nodes_context, interface_port_context
+from .template_content import ap_clients_context, ap_panel_context, apply_ap_radio_links, apply_port_nac, apply_transit_ports, device_ip_conflict, device_renumber_target, _self_alias_ip, merge_ap_uplinks, device_neighbors_context, device_panel_context, device_panel_enabled, is_ap, interface_nodes_context, interface_port_context
 from .mac_history import build_mac_history
 from .nac_status import build_nac_status
 
@@ -475,6 +475,62 @@ class LensTriggerJobView(PermissionRequiredMixin, View):
             else:
                 messages.error(request, message)
 
+        return redirect(device.get_absolute_url())
+
+
+class LensIpAliasesView(PermissionRequiredMixin, View):
+    """discobox's last gaps run: NetBox primary IPs that Netdisco has only
+    as an alias of a device. Same device = renumber candidate (button on the
+    device page), else a cluster member or an address conflict."""
+    permission_required = "netbox_lens.use_lens"
+
+    def get(self, request):
+        from .discobox import ip_aliases
+        from ipam.models import IPAddress
+        config = settings.PLUGINS_CONFIG.get("netbox_lens", {})
+        ok, rows, error = ip_aliases(config.get("discobox", {}))
+        rows = [dict(r) for r in rows or [] if isinstance(r, dict) and r.get("ip")]
+        if rows:
+            q = Q()
+            for r in rows:
+                q |= Q(address__net_host=r["ip"])
+            by_ip = {str(d.primary_ip4.address.ip): d for d in
+                     NbDevice.objects.filter(primary_ip4__in=IPAddress.objects.filter(q)).select_related("primary_ip4")}
+            web_backend = next(iter(get_backends(config)), None)
+            for r in rows:
+                dev = by_ip.get(r["ip"])
+                r["nb_device"] = dev
+                r["netdisco_url"] = web_backend.device_web_url(r["netdisco_ip"]) if web_backend and r.get("netdisco_ip") else None
+        rows.sort(key=lambda r: (not r.get("same_device"), (r.get("name") or "").lower()))
+        return render(request, "netbox_lens/ip_aliases.html", {
+            "rows": rows, "error": error,
+            "renumber_count": sum(1 for r in rows if r.get("same_device")),
+        })
+
+
+class LensRenumberView(PermissionRequiredMixin, View):
+    """Renumber the device in Netdisco from the IP it is keyed on to the
+    NetBox primary IP. Only when Netdisco's holder of the primary IP is this
+    same NetBox device (rechecked here, not trusted from the card)."""
+    permission_required = "netbox_lens.trigger_lens"
+
+    def post(self, request, pk):
+        device = get_object_or_404(NbDevice, pk=pk)
+        ip = _device_ip(device)
+        holder = device_renumber_target(device) if ip else None
+        if not holder:
+            messages.error(request, "Nothing to renumber: Netdisco does not key this device on another IP.")
+            return redirect(device.get_absolute_url())
+        for backend in get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {})):
+            if backend.label != holder["backend"]:
+                continue
+            success, message = backend.trigger_renumber(holder["ip"], ip)
+            if success:
+                # queued only: a Netdisco backend runs it when it gets to it
+                messages.info(request, f"Renumber queued in {backend.label}: {holder['ip']} → {ip}. "
+                                       "This can take a few minutes; the Netdisco card shows the status.")
+            else:
+                messages.error(request, message)
         return redirect(device.get_absolute_url())
 
 
@@ -1675,6 +1731,10 @@ class LensDeviceJobsDataView(PermissionRequiredMixin, View):
             backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {}))
             if backends:
                 jobs = backends[0].device_jobs(ip)
+                alias_ip = None if jobs else _self_alias_ip(device, backends, ip)
+                if alias_ip:
+                    # Netdisco keys the device on another IP: its jobs are there
+                    jobs = backends[0].device_jobs(alias_ip)
         return render(request, "netbox_lens/device_jobs_data.html", {
             "jobs": jobs,
             "lens_device_ip": ip,

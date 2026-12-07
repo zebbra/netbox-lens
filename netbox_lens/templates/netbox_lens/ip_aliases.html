@@ -1,0 +1,52 @@
+{% extends 'generic/_base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Netdisco – IP Aliases" %}{% endblock %}
+
+{% block content %}
+<p class="text-muted">
+  {% blocktrans %}NetBox primary IPs that Netdisco has only as an alias of a device, from discobox’s last gaps run. A discover of such an IP only rediscovers the holder.{% endblocktrans %}
+  <br>
+  <strong>{% trans "Same device" %}</strong>: {% trans "Netdisco keys the device on another of its IPs; open the device and use “Renumber in Netdisco” on its Netdisco card." %}
+  <strong>{% trans "Other device" %}</strong>: {% trans "a cluster member (NetBox has the VIP) or an address conflict." %}
+</p>
+{% if error %}
+<div class="alert alert-warning"><i class="mdi mdi-alert" aria-hidden="true"></i> {{ error }}</div>
+{% else %}
+<div class="card">
+  <div class="card-header">
+    {% blocktrans count n=rows|length %}{{ n }} IP alias{% plural %}{{ n }} IP aliases{% endblocktrans %}{% if renumber_count %}, {% blocktrans count n=renumber_count %}{{ n }} to renumber{% plural %}{{ n }} to renumber{% endblocktrans %}{% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover table-sm mb-0 lens-sortable">
+      <thead>
+        <tr>
+          <th data-sort-type="text">{% trans "Device (NetBox)" %}</th>
+          <th data-sort-type="text">{% trans "Primary IP" %}</th>
+          <th data-sort-type="text">{% trans "Netdisco device" %}</th>
+          <th data-sort-type="text">{% trans "Netdisco IP" %}</th>
+          <th data-sort-type="text">{% trans "Case" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{% if r.nb_device %}<a href="{{ r.nb_device.get_absolute_url }}">{{ r.nb_device.name }}</a>{% else %}{{ r.name|default:"—" }}{% endif %}</td>
+          <td><code>{{ r.ip }}</code></td>
+          <td>{{ r.netdisco_name|default:"—" }}{% if r.netdisco_url %} <a href="{{ r.netdisco_url }}" target="_blank" rel="noopener" title="{% trans 'Open in Netdisco' %}"><i class="mdi mdi-open-in-new" aria-hidden="true"></i></a>{% endif %}</td>
+          <td><code>{{ r.netdisco_ip }}</code></td>
+          <td data-sort="{{ r.same_device|yesno:'0,1' }}">
+            {% if r.same_device %}<span class="badge text-bg-warning">{% trans "Same device: renumber" %}</span>
+            {% else %}<span class="badge text-bg-secondary">{% trans "Other device" %}</span>{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr class="lens-nosort"><td colspan="5" class="text-muted">{% trans "No IP aliases in the last gaps run." %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include "netbox_lens/sortable_table.html" %}
+{% endif %}
+{% endblock %}

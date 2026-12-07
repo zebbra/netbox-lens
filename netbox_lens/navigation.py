@@ -43,6 +43,11 @@ menu = PluginMenu(
                     link_text="NAC Status",
                     permissions=["netbox_lens.use_lens"],
                 ),
+                PluginMenuItem(
+                    link="plugins:netbox_lens:ip_aliases",
+                    link_text=_("IP Aliases"),
+                    permissions=["netbox_lens.use_lens"],
+                ),
             ),
         ),
         (

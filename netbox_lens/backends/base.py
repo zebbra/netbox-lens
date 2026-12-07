@@ -136,5 +136,8 @@ class LensBackend(ABC):
     def trigger_arpnip(self, device_ip: str) -> tuple[bool, str]:
         return False, f"{self.label} does not support triggering arpnip."
 
+    def trigger_renumber(self, device_ip: str, new_ip: str) -> tuple[bool, str]:
+        return False, f"{self.label} does not support renumbering."
+
     def status(self) -> BackendStatus:
         return BackendStatus(backend=self.name, label=self.label, icon=self.icon)

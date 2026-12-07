@@ -89,6 +89,34 @@ def stats(config):
         return False, None, str(exc)
 
 
+def ip_aliases(config):
+    """
+    Call discobox's /ip-aliases (>= 2.11, unauthenticated): NetBox primary
+    IPs Netdisco has as an alias of another device, from the last gaps run.
+    [{ip, name, netdisco_ip, netdisco_name, same_device}]; same_device means
+    Netdisco keys this device on the wrong IP (a renumber candidate).
+
+    Returns (ok, data, error).
+    """
+    base_url = config.get("url", "").rstrip("/")
+    if not base_url:
+        return False, None, "Discobox URL is not configured."
+    try:
+        resp = requests.get(
+            f"{base_url}/ip-aliases",
+            headers={"Accept": "application/json"},
+            timeout=config.get("timeout", 15),
+            verify=config.get("verify_ssl", True),
+        )
+        if resp.status_code == 404:
+            return False, None, "This discobox has no /ip-aliases yet (needs 2.11 or later)."
+        resp.raise_for_status()
+        data = resp.json() if resp.content else []
+        return True, data if isinstance(data, list) else [], None
+    except requests.exceptions.RequestException as exc:
+        return False, None, str(exc)
+
+
 def set_paused(config, paused):
     """
     Call discobox's /sync/pause or /sync/resume — pauses or resumes its

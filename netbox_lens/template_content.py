@@ -375,18 +375,28 @@ def device_panel_context(device, user):
                 "aps": NbDevice.objects.filter(**{f"custom_field_data__{cf_name}": device.pk}).count(),
                 "ports": NbInterface.objects.filter(device=device).count(),
             }
-    found_labels = {label for label, _ in summaries}
     holder = None if summaries or not backends else _ip_holder(backends, ip)
+    # Netdisco keys this very device on another of its IPs: show its data
+    # through that IP and offer a renumber to the NetBox primary IP.
+    is_self = bool(holder and holder["nb_pk"] == device.pk)
+    data_ip = holder["ip"] if is_self else ip
+    renumber_job = None
+    if is_self:
+        summaries = _device_summaries(backends, data_ip)
+        renumber_job = _last_renumber_job(backends, holder)
+    found_labels = {label for label, _ in summaries}
     return {
         "lens_enabled": bool(ip and backends),
         "lens_stats": stats,
         "lens_found": bool(summaries),
         "lens_ip_holder": holder,
         "lens_ip_conflict": bool(holder and not holder["nb_url"]),
+        "lens_ip_self": is_self,
+        "lens_renumber_job": renumber_job,
         "lens_device_ip": ip,
         "lens_summaries": summaries,
         "lens_backends": [b.label for b in backends],
-        "lens_web_links": _device_web_links(backends, ip, found_labels) if ip else [],
+        "lens_web_links": _device_web_links(backends, data_ip, found_labels) if ip else [],
         "lens_can_trigger": user.has_perm("netbox_lens.trigger_lens"),
         "lens_is_superuser": user.is_superuser,
         "lens_device_pk": device.pk,
@@ -423,6 +433,7 @@ def _ip_holder(backends, ip):
         if holder:
             nb = _netbox_device_for(holder)
             return {**holder, "backend": b.label,
+                    "nb_pk": nb.pk if nb else None,
                     "nb_name": nb.name if nb else None,
                     "nb_url": nb.get_absolute_url() if nb else None}
     return None
@@ -440,6 +451,37 @@ def device_ip_conflict(device):
     return holder if holder and not holder["nb_url"] else None
 
 
+def _last_renumber_job(backends, holder):
+    """The newest renumber job on the holder IP in Netdisco's queue: shows
+    "pending" until a backend has run it, or why it failed."""
+    for b in backends:
+        if b.label == holder["backend"]:
+            for job in b.device_jobs(holder["ip"], limit=20) or []:
+                if job.get("action") == "renumber":
+                    return job
+    return None
+
+
+def device_renumber_target(device):
+    """(backend label, Netdisco IP) when Netdisco knows this NetBox device
+    under another IP and has the primary IP only as an alias; None
+    otherwise (also for a cluster member or a stale holder)."""
+    ip = _device_ip(device)
+    backends = get_backends(settings.PLUGINS_CONFIG.get("netbox_lens", {})) if ip else []
+    if not backends or _device_summaries(backends, ip):
+        return None
+    holder = _ip_holder(backends, ip)
+    return holder if holder and holder["nb_pk"] == device.pk else None
+
+
+def _self_alias_ip(device, backends, ip):
+    """The IP Netdisco keys this device on when it has the primary IP only
+    as an alias of the same device (a renumber candidate); None otherwise.
+    Only worth asking when the primary IP itself found nothing."""
+    holder = _ip_holder(backends, ip) if backends and ip else None
+    return holder["ip"] if holder and holder["nb_pk"] == device.pk else None
+
+
 def device_neighbors_context(device):
     """The device's LLDP/CDP neighbors from Netdisco, linked to NetBox, for
     the Neighbors tab. One /ports call, only when the tab is opened."""
@@ -450,8 +492,13 @@ def device_neighbors_context(device):
         with ThreadPoolExecutor(max_workers=2) as executor:
             neighbors_f = executor.submit(_fetch_neighbors, backends, ip)
             summaries_f = executor.submit(_device_summaries, backends, ip)
-            neighbors = _link_neighbors(neighbors_f.result(), device=device)
-            last_discover = next((s.get("last_discover") for _, s in summaries_f.result() if s.get("last_discover")), None)
+            raw, summaries = neighbors_f.result(), summaries_f.result()
+        if not summaries:
+            alias_ip = _self_alias_ip(device, backends, ip)
+            if alias_ip:
+                raw, summaries = _fetch_neighbors(backends, alias_ip), _device_summaries(backends, alias_ip)
+        neighbors = _link_neighbors(raw, device=device)
+        last_discover = next((s.get("last_discover") for _, s in summaries if s.get("last_discover")), None)
     return {
         "lens_device_ip": ip,
         "lens_enabled": bool(backends),
@@ -526,6 +573,15 @@ def _with_clients(backends, nodes):
         n["client_name"] = client.get("dns")
 
 
+def _port_data(backend, ip, port):
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        nodes_f = executor.submit(backend.port_nodes, ip, port)
+        pae_f = executor.submit(backend.port_pae, ip, port)
+        # the MACs come from the device's macsuck job: as old as that
+        summary_f = executor.submit(backend.device_summary, ip)
+        return [dict(n) for n in nodes_f.result()], _nac(pae_f.result()), summary_f.result() or {}
+
+
 def interface_nodes_context(iface):
     """The interface's MACs tab: every MAC Netdisco keeps for the port, active
     and gone ones, newest first, from the per-port endpoint (not the device's
@@ -536,13 +592,12 @@ def interface_nodes_context(iface):
     nodes, nac, summary, truncated = [], None, {}, False
     if backends:
         backend = backends[0]
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            nodes_f = executor.submit(backend.port_nodes, ip, iface.name)
-            pae_f = executor.submit(backend.port_pae, ip, iface.name)
-            # the MACs come from the device's macsuck job: as old as that
-            summary_f = executor.submit(backend.device_summary, ip)
-            nodes = [dict(n) for n in nodes_f.result()]
-            nac, summary = _nac(pae_f.result()), summary_f.result() or {}
+        nodes, nac, summary = _port_data(backend, ip, iface.name)
+        if not summary:
+            # Netdisco keys the device on another of its IPs: ask that one
+            alias_ip = _self_alias_ip(iface.device, backends, ip)
+            if alias_ip:
+                nodes, nac, summary = _port_data(backend, alias_ip, iface.name)
         nodes.sort(key=lambda n: n.get("time_last") or "", reverse=True)
         truncated = len(nodes) > MAX_HISTORY_NODES
         nodes = nodes[:MAX_HISTORY_NODES]

@@ -181,6 +181,12 @@
       <tr><td>{% trans "Not in Netdisco" %}</td><td class="text-end fw-semibold">{{ stats.not_in_netdisco_count }}</td></tr>
       <tr><td>{% trans "Not in NetBox" %}</td><td class="text-end fw-semibold">{{ stats.not_in_netbox_count }}</td></tr>
       <tr><td>{% trans "Tag mismatches" %}</td><td class="text-end fw-semibold">{{ stats.tag_mismatches_count }}</td></tr>
+      {% if stats.ip_aliases_count is not None %}
+      <tr>
+        <td><a href="{% url 'plugins:netbox_lens:ip_aliases' %}">{% trans "IP aliases" %}</a></td>
+        <td class="text-end fw-semibold">{{ stats.ip_aliases_count }}{% if stats.renumber_count %} <span class="text-muted fw-normal small">({{ stats.renumber_count }} {% trans "to renumber" %})</span>{% endif %}</td>
+      </tr>
+      {% endif %}
       {% if stats.liveness_enabled %}
       <tr>
         <td>{% trans "Liveness" %}</td>
