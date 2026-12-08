@@ -58,6 +58,7 @@ menu = PluginMenu(
                     ("not_in_netdisco", _("Not in Netdisco")),
                     ("not_in_netbox", _("Not in NetBox")),
                     ("tag_mismatches", _("Tag Mismatches")),
+                    ("orphans_braked", _("Orphan Cleanup Braked")),
                 )
             ),
         ),

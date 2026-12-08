@@ -307,6 +307,7 @@ class LensStatusView(PermissionRequiredMixin, View):
             ("plugins:netbox_lens:issues_not_in_netbox", _("Not in NetBox"), st.get("not_in_netbox_count")),
             ("plugins:netbox_lens:issues_tag_mismatches", _("Tag mismatches"), st.get("tag_mismatches_count")),
             ("plugins:netbox_lens:issues_ip_aliases", _("IP aliases"), st.get("ip_aliases_count")),
+            ("plugins:netbox_lens:issues_orphans_braked", _("Orphan cleanup braked"), st.get("orphans_braked_count")),
         ]
         return render(request, "netbox_lens/status.html", {
             "statuses": statuses,
@@ -494,6 +495,7 @@ ISSUE_KINDS = {
     "not-in-netdisco": ("not_in_netdisco_list", "Not in Netdisco"),
     "not-in-netbox": ("not_in_netbox_list", "Not in NetBox"),
     "tag-mismatches": ("tag_mismatches_list", "Tag mismatches"),
+    "orphans-braked": ("orphans_braked_list", "Orphan cleanup braked"),
 }
 
 
@@ -549,7 +551,7 @@ class LensIssuesView(PermissionRequiredMixin, View):
         ok, data, error = gaps(config.get("discobox", {}))
         data = data or {}
         if ok and key not in data:
-            error = "This discobox does not report this list yet (IP aliases need 2.11 or later)."
+            error = "This discobox does not report this list yet (IP aliases need 2.11 or later, orphan cleanup braked 2.12)."
         rows = [dict(r) for r in data.get(key) or [] if isinstance(r, dict) and r.get("ip")]
         for r in rows:
             # listed but not counted by discobox (and skipped by discover-missing):
@@ -558,15 +560,21 @@ class LensIssuesView(PermissionRequiredMixin, View):
         backends = get_backends(config)
         web = backends[0] if backends else None
         by_ip = _devices_by_primary_ip({r["ip"] for r in rows}) if kind != "not-in-netbox" else {}
+        if kind == "orphans-braked":
+            # entries are keyed on the NetBox name; the IP is the one discobox synced on
+            by_name = {d.name: d for d in NbDevice.objects.filter(name__in=[r.get("device") for r in rows if r.get("device")])}
+            for r in rows:
+                r["name"] = r.get("device")
+                r["nb_device"] = by_name.get(r.get("device")) or by_ip.get(r["ip"])
         for r in rows:
-            r["nb_device"] = by_ip.get(r["ip"])
+            r.setdefault("nb_device", by_ip.get(r["ip"]))
             nd_ip = r.get("netdisco_ip") or (r["ip"] if kind != "not-in-netdisco" else None)
             r["netdisco_url"] = web.device_web_url(nd_ip) if web and nd_ip else None
         if kind == "ip-aliases":
             _renumber_states(web, rows)
             rows.sort(key=lambda r: (not r.get("same_device"), (r.get("name") or "").lower()))
-        elif kind == "not-in-netbox":
-            rows.sort(key=lambda r: (r["muted"], (r.get("name") or "").lower()))
+        elif kind == "orphans-braked":
+            rows.sort(key=lambda r: (-(r.get("braked") or 0), (r.get("name") or "").lower()))
         else:
             rows.sort(key=lambda r: (r["muted"], (r.get("name") or "").lower()))
         return render(request, "netbox_lens/issues.html", {

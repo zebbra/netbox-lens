@@ -20,12 +20,18 @@
   {% blocktrans %}Active NetBox devices (with an SNMP auth profile) that Netdisco does not know. Discover queues a Netdisco discover with the device’s SNMP profile and timeout.{% endblocktrans %}
   {% elif kind == "not-in-netbox" %}
   {% blocktrans %}Netdisco devices without a NetBox device. Stale: not discovered for a long time, a candidate for deleting in Netdisco.{% endblocktrans %}
+  {% elif kind == "orphans-braked" %}
+  {% blocktrans %}Netdisco no longer has these interfaces, but the delete brake keeps them in NetBox because too many of the device’s interfaces would go at once. Check the device (discovery complete?), then rebuild: the preview shows what would be deleted.{% endblocktrans %}
   {% else %}
   {% blocktrans %}Netdisco’s auth tag differs from the NetBox SNMP auth profile, or is missing. Discover rediscovers with the NetBox profile, which sets the tag.{% endblocktrans %}
   {% endif %}
   <br>
+  {% if kind == "orphans-braked" %}
+  {% trans "Updated on every sync: a sync without the brake or an applied rebuild removes the entry." %}
+  {% else %}
   {% trans "From discobox’s last gaps run (hourly)" %}{% if gaps_finished %}: <span title="{{ gaps_finished|lens_absolute }}">{{ gaps_finished|lens_relative }}</span>{% endif %}{% if gaps_running %} · {% trans "a run is in progress" %}{% endif %}.
   {% if kind == "ip-aliases" %}{% trans "A fixed entry stays here until the next run." %}{% endif %}
+  {% endif %}
 </p>
 
 {% if error %}
@@ -52,6 +58,11 @@
           {% elif kind == "not-in-netdisco" %}
           <th data-sort-type="text">{% trans "Auth profile" %}</th>
           <th data-sort-type="text">{% trans "Reachable" %}</th>
+          {% elif kind == "orphans-braked" %}
+          <th data-sort-type="number" title="{% trans 'Interfaces the brake kept in NetBox' %}">{% trans "Kept" %}</th>
+          <th>{% trans "Interfaces" %}</th>
+          <th data-sort-type="number">{% trans "Since" %}</th>
+          <th data-sort-type="number">{% trans "Last sync" %}</th>
           {% elif kind == "not-in-netbox" %}
           <th data-sort-type="text" data-sort-default="desc">{% trans "Last discover" %}</th>
           <th data-sort-type="text">{% trans "Stale" %}</th>
@@ -106,6 +117,26 @@
             {% elif r.status == "down" %}<span class="badge text-bg-danger">{% trans "down" %}</span>
             {% else %}<span class="text-muted">—</span>{% endif %}
           </td>
+          {% elif kind == "orphans-braked" %}
+          <td data-sort="{{ r.braked }}">{{ r.braked }}</td>
+          <td class="small">{{ r.interfaces|join:", " }}{% if r.braked > r.interfaces|length %} …{% endif %}</td>
+          <td data-sort="{{ r.since|default:0 }}"><span title="{{ r.since|lens_absolute }}">{{ r.since|lens_relative }}</span></td>
+          <td data-sort="{{ r.last|default:0 }}"><span title="{{ r.last|lens_absolute }}">{{ r.last|lens_relative }}</span></td>
+          <td class="text-end text-nowrap">
+            {% if r.nb_device %}
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" data-bs-toggle="modal"
+                    data-bs-target="#lens-rebuild-modal"
+                    hx-post="{% url 'plugins:netbox_lens:rebuild_inventory' pk=r.nb_device.pk %}"
+                    hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                    hx-vals='{"dry_run": "true"}'
+                    hx-target="#lens-rebuild-body" hx-swap="innerHTML"
+                    hx-on::before-request="document.getElementById('lens-rebuild-body').innerHTML = this.dataset.loading"
+                    data-loading="<div class='text-muted'>{% trans 'Loading preview…' %}</div>"
+                    title="{% trans 'Preview deletions — runs a normal sync, deletes nothing' %}">
+              <i class="mdi mdi-cog-refresh" aria-hidden="true"></i> {% trans "Rebuild" %}
+            </button>
+            {% endif %}
+          </td>
           {% elif kind == "not-in-netbox" %}
           <td data-sort="{{ r.last_discover|default:'' }}">{{ r.last_discover|default:"—" }}</td>
           <td>{% if r.stale %}<span class="badge text-bg-secondary">{% trans "stale" %}</span>{% endif %}</td>
@@ -138,5 +169,20 @@
   </div>
 </div>
 {% include "netbox_lens/sortable_table.html" %}
+{% if kind == "orphans-braked" %}
+<div class="modal fade" id="lens-rebuild-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">{% trans "Rebuild Inventory" %}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="lens-rebuild-body">
+        <div class="text-muted">{% trans "Loading preview…" %}</div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -5,7 +5,7 @@ class LensConfig(PluginConfig):
     name = "netbox_lens"
     verbose_name = "Netdisco"
     description = "Locate Endpoints across Network Systems"
-    version = "1.0.58"
+    version = "1.0.59"
     author = "Stefan Grosser"
     author_email = "stefan.grosser@zebbra.ch"
     base_url = "lens"
