@@ -2,9 +2,11 @@
 name = "netbox-lens"
 version = "1.0.59"
 description = "LENS – Locate Endpoints across Network Systems. A NetBox plugin for unified endpoint lookup across multiple network backends."
-authors = []
+authors = ["Stefan Grosser <stefan.grosser@zebbra.ch>"]
 readme = "README.md"
 license = "Apache-2.0"
+homepage = "https://github.com/zebbra/netbox-lens"
+repository = "https://github.com/zebbra/netbox-lens"
 
 [tool.poetry.dependencies]
 python = "^3.12"
