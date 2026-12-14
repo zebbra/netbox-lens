@@ -85,6 +85,30 @@ def _apply_ssid(sightings, wireless_rows):
             s["sigstrength"] = w.get("sigstrength")
 
 
+_ACI_DN = re.compile(r"topology/pod-(\d+)/node-(\d+)/")
+
+
+def _aci_fields(custom_fields) -> dict | None:
+    """What the ACI worker plugin writes into device.custom_fields on every
+    fabric member (APIC, leaf, spine): role, pod/node from topSystem_dn and
+    the APIC that polled the fabric. None for anything outside a fabric."""
+    if isinstance(custom_fields, str):
+        try:
+            custom_fields = json.loads(custom_fields)
+        except ValueError:
+            return None
+    if not isinstance(custom_fields, dict):
+        return None
+    dn = custom_fields.get("topSystem_dn") or ""
+    role = custom_fields.get("topSystem_role")
+    apic = custom_fields.get("APIC")
+    if not (dn or role or apic):
+        return None
+    m = _ACI_DN.search(dn)
+    return {"role": role, "apic": apic,
+            "pod": m.group(1) if m else None, "node": m.group(2) if m else None}
+
+
 def _ts(value):
     """Netdisco timestamp text ("2026-11-10 12:00:00.123") -> naive datetime."""
     try:
@@ -922,6 +946,7 @@ class NetdiscoBackend(LensBackend):
                 "last_macsuck": data.get("last_macsuck"),
                 "last_arpnip": data.get("last_arpnip"),
                 "pae_enabled": data.get("pae_is_enabled"),
+                "aci": _aci_fields(data.get("custom_fields")),
             }
         except Exception:
             return {}

@@ -126,6 +126,15 @@
           {% if summary.os_ver %}
           <tr><th scope="row" class="text-nowrap">{% trans "Release" %}</th><td>{{ summary.os_ver }}</td></tr>
           {% endif %}
+          {% if summary.aci %}
+          <tr>
+            <th scope="row" class="text-nowrap" title="{% trans 'From the Netdisco ACI plugin' %}">{% trans "ACI" %}</th>
+            <td>{% if summary.aci.pod %}pod {{ summary.aci.pod }} · node {{ summary.aci.node }}{% endif %}{% if summary.aci.role %}{% if summary.aci.pod %} · {% endif %}{{ summary.aci.role }}{% endif %}</td>
+          </tr>
+          {% if summary.aci.apic %}
+          <tr><th scope="row" class="text-nowrap" title="{% trans 'The APIC Netdisco polled this fabric through' %}">{% trans "APIC" %}</th><td><code>{{ summary.aci.apic }}</code></td></tr>
+          {% endif %}
+          {% endif %}
           {% endfor %}
         </table>
       </div>
