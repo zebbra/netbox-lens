@@ -2,6 +2,7 @@ import csv
 import logging
 import operator
 import re
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
@@ -691,12 +692,43 @@ def _refresh_ip_excluded_roles():
 
 # Virtual chassis members other than the master: the chassis' IP sits on the
 # master, and a member's name resolving to it would offer to move it away.
+# Single-device Refresh IP still allows members with their own DNS IP (HA pairs).
 VC_NON_MASTER = Q(virtual_chassis__isnull=False) & ~Q(virtual_chassis__master=F("pk"))
 
 
 def _is_vc_non_master(device):
     vc = device.virtual_chassis
     return vc is not None and vc.master_id != device.pk
+
+
+_dns_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lens-dns")
+
+
+def _resolve_ipv4(name, timeout=3):
+    """The IPv4 addresses a name resolves to in DNS ([] if none or too slow)."""
+    if not name:
+        return []
+    future = _dns_pool.submit(socket.getaddrinfo, name, None, socket.AF_INET)
+    try:
+        return sorted({a[4][0] for a in future.result(timeout=timeout)})
+    except Exception:
+        return []
+
+
+def _vc_member_has_own_ip(device):
+    """A non-master VC member with an IP of its own: its name resolves in DNS,
+    and not to the master's address (DNS name, else primary IP). Fits HA
+    pairs (each node its own name and IP), not stacks sharing one chassis IP."""
+    own = _resolve_ipv4(device.name)
+    if not own:
+        return False
+    master = device.virtual_chassis.master
+    if master is None:
+        return True
+    taken = set(_resolve_ipv4(master.name))
+    if not taken and master.primary_ip4_id:
+        taken = {str(master.primary_ip4.address.ip)}
+    return not taken.intersection(own)
 
 
 class LensRefreshIpView(PermissionRequiredMixin, View):
@@ -711,8 +743,9 @@ class LensRefreshIpView(PermissionRequiredMixin, View):
         refusal = None
         if device.role and device.role.slug in _refresh_ip_excluded_roles():
             refusal = f"Refresh IP is disabled for role {device.role.slug}."
-        elif _is_vc_non_master(device):
-            refusal = "This device is a virtual chassis member; the chassis IP belongs on its master."
+        elif _is_vc_non_master(device) and not _vc_member_has_own_ip(device):
+            refusal = ("This device is a virtual chassis member and its name does not resolve to an IP of "
+                       "its own; the chassis IP belongs on its master.")
         elif _pinned_ids("refresh_ip", [device.pk]):
             refusal = f"The primary IP of this device is pinned (tag {_pin_tag('refresh_ip')}): Refresh IP leaves it alone."
         if refusal:
